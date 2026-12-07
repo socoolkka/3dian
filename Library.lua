@@ -728,6 +728,19 @@ local function Round(Value, Rounding)
     return tonumber(string.format("%." .. Rounding .. "f", Value))
 end
 
+local function LowerText(Text: string): string
+    return (Text:lower():gsub("[\195\206\208][\128-\191]", function(Char)
+        local Code = utf8.codepoint(Char)
+        if (Code >= 0xC0 and Code <= 0xDE and Code ~= 0xD7) or (Code >= 0x391 and Code <= 0x3AB) or (Code >= 0x410 and Code <= 0x42F) then
+            return utf8.char(Code + 32)
+        elseif Code >= 0x400 and Code <= 0x40F then
+            return utf8.char(Code + 80)
+        end
+
+        return Char
+    end))
+end
+
 local function FuzzyScore(Text: string, Search: string): (boolean, number)
     if Search == "" then
         return true, 0
@@ -744,7 +757,11 @@ local function FuzzyScore(Text: string, Search: string): (boolean, number)
         return true, 1e5 - ExactIdx + (AtBoundary and 500 or 0) + (Search:len() * 5)
     end
 
-    local TextLen, SearchLen = Text:len(), Search:len()
+    local TextChars, SearchChars = {}, {}
+    for Char in Text:gmatch(utf8.charpattern) do table.insert(TextChars, Char) end
+    for Char in Search:gmatch(utf8.charpattern) do table.insert(SearchChars, Char) end
+
+    local TextLen, SearchLen = #TextChars, #SearchChars
     if SearchLen > TextLen then
         return false, 0
     end
@@ -759,8 +776,8 @@ local function FuzzyScore(Text: string, Search: string): (boolean, number)
             break
         end
 
-        if Text:sub(TextIdx, TextIdx) == Search:sub(SearchIdx, SearchIdx) then
-            local PrevChar = TextIdx > 1 and Text:sub(TextIdx - 1, TextIdx - 1) or ""
+        if TextChars[TextIdx] == SearchChars[SearchIdx] then
+            local PrevChar = TextIdx > 1 and TextChars[TextIdx - 1] or ""
             local AtBoundary = TextIdx == 1 or PrevChar:match("[%s%p_]") ~= nil
 
             RunLength = (LastMatchIdx == TextIdx - 1) and (RunLength + 1) or 1
@@ -788,7 +805,7 @@ local function TryFuzzyMatch(Text: any, Search: string): (boolean, number)
         return false, 0
     end
 
-    return FuzzyScore(Text:lower(), Search)
+    return FuzzyScore(LowerText(Text), Search)
 end
 
 local function FuzzyMatchScore(Text: any, Search: string): number
@@ -796,7 +813,7 @@ local function FuzzyMatchScore(Text: any, Search: string): number
         return 0
     end
 
-    local Normalized = NormalizeSearch(Text:lower())
+    local Normalized = NormalizeSearch(LowerText(Text))
     local Matched, Score = FuzzyScore(Normalized, Search)
     if not Matched then
         return 0
@@ -958,15 +975,13 @@ local function RestoreDepbox(Box)
         end
     end
 
-    Box:Resize()
-    Box.Holder.Visible = true
-
     for _, Depbox in Box.DependencyBoxes do
-        if not Depbox.Visible then
-            continue
-        end
-
         RestoreDepbox(Depbox)
+    end
+
+    Box.Holder.Visible = Box.Visible
+    if Box.Visible then
+        Box:Resize()
     end
 end
 
@@ -1276,10 +1291,6 @@ local function ResetTab(Tab)
         end
 
         for _, Depbox in Groupbox.DependencyBoxes do
-            if not Depbox.Visible then
-                continue
-            end
-
             RestoreDepbox(Depbox)
         end
 
@@ -1300,10 +1311,6 @@ local function ResetTab(Tab)
             end
 
             for _, Depbox in SubTab.DependencyBoxes do
-                if not Depbox.Visible then
-                    continue
-                end
-
                 RestoreDepbox(Depbox)
             end
 
@@ -1332,7 +1339,7 @@ function Library:UpdateSearch(SearchText)
         ResetTab(Tab)
     end
 
-    local Search = NormalizeSearch(SearchText:lower())
+    local Search = NormalizeSearch(LowerText(SearchText))
     if Trim(Search) == "" then
         Library.Searching = false
         Library.LastSearchTab = nil
@@ -1793,11 +1800,11 @@ end)
 Library.WorldPanelRefresh = function()
     UpdateWorldRoundedPanelGeometry(Library.CornerRadius)
 end
-local function GetPanelWorldPosition(ScreenPosition: Vector2): Vector2
+local function GetPanelWorldPosition(ScreenPosition: Vector2): Vector2?
     if not IsWorldPanelEnabled() then return ScreenPosition end
     local Camera = workspace.CurrentCamera
     local Adornee = WorldPanelConfig.Adornee
-    if not Camera or not Adornee or not Adornee.Parent then return Vector2.zero end
+    if not Camera or not Adornee or not Adornee.Parent then return nil end
     local Face = WorldPanelConfig.Face or Enum.NormalId.Front
     local Normal = Adornee.CFrame.LookVector
     if Face == Enum.NormalId.Back then Normal = -Normal
@@ -1809,7 +1816,7 @@ local function GetPanelWorldPosition(ScreenPosition: Vector2): Vector2
     local ViewportPosition = ScreenPosition - TopLeftInset
     local Ray = Camera:ViewportPointToRay(ViewportPosition.X, ViewportPosition.Y)
     local Denominator = Ray.Direction:Dot(Normal)
-    if math.abs(Denominator) < 1e-5 then return Vector2.zero end
+    if math.abs(Denominator) < 1e-5 then return nil end
     local FaceDepth
     if Face == Enum.NormalId.Front or Face == Enum.NormalId.Back then
         FaceDepth = Adornee.Size.Z / 2
@@ -1820,7 +1827,7 @@ local function GetPanelWorldPosition(ScreenPosition: Vector2): Vector2
     end
     local PanelFaceCenter = Adornee.Position + Normal * FaceDepth
     local Distance = (PanelFaceCenter - Ray.Origin):Dot(Normal) / Denominator
-    if Distance < 0 then return Vector2.zero end
+    if Distance < 0 then return nil end
     local HitPosition = Ray.Origin + Ray.Direction * Distance
     local LocalPosition = Adornee.CFrame:PointToObjectSpace(HitPosition)
     local Canvas = WorldPanelConfig.CanvasSize or Vector2.new(800, 500)
@@ -1848,6 +1855,11 @@ local function GetGuiInputPosition(InputPosition: Vector3 | Vector2, ReferenceGu
         return InputPosition
     end
     local Result = GetPanelWorldPosition(Vector2.new(InputPosition.X, InputPosition.Y))
+    if Result then
+        Library.LastPanelCanvasPosition = Result
+    else
+        Result = Library.LastPanelCanvasPosition or Vector2.new(-10000, -10000)
+    end
     if typeof(InputPosition) == "Vector3" then
         return Vector3.new(Result.X, Result.Y, InputPosition.Z)
     end
@@ -1865,7 +1877,12 @@ local function GetPointerPosition(Input: InputObject?, ReferenceGui: Instance?):
         and not ReferenceGui:IsDescendantOf(Library.ScreenGui) then
         return ScreenPosition
     end
-    return GetPanelWorldPosition(ScreenPosition)
+    local Result = GetPanelWorldPosition(ScreenPosition)
+    if Result then
+        Library.LastPanelCanvasPosition = Result
+        return Result
+    end
+    return Library.LastPanelCanvasPosition or Vector2.new(-10000, -10000)
 end
 
 function Library:ApplyLucideIcon(ImageGui: any, Icon: any, Rotation: number?)
@@ -2454,7 +2471,7 @@ function GetOverlappingDraggable(UI: GuiObject, TargetPos: Vector2?)
 end
 
 function GetNonOverlappingPosition(UI: GuiObject, StartPos: UDim2?)
-    local ScreenSize = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)) - Vector2.new(100, 100)
+    local ScreenSize = (if IsWorldPanelEnabled() then (WorldPanelConfig.CanvasSize or Vector2.new(800, 500)) else (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080))) - Vector2.new(100, 100)
     local Start = StartPos and Vector2.new(StartPos.X.Offset, StartPos.Y.Offset) or Vector2.new(6, 6)
     local Padding = 6
 
@@ -2666,7 +2683,7 @@ function Library:MakeDraggable(
             local NewY = FramePos.Y.Offset + Delta.Y
 
             if SnapConfig and SnapConfig.Enabled then
-                local ViewportSize = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+                local ViewportSize = if IsWorldPanelEnabled() then (WorldPanelConfig.CanvasSize or Vector2.new(800, 500)) else (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080))
                 local Distance = SnapConfig.Distance or 28
                 local Margin = SnapConfig.Margin or 8
 
@@ -4121,7 +4138,7 @@ function Library:AddContextMenu(
             local Tween = TweenService:Create(Menu, TweenInfo, { Size = OpenSize })
             Table.OpenCloseTween = Tween
 
-            local Connection; Connection = Library:GiveSignal(Tween.Completed:Once(function()
+            local Connection; Connection = Tween.Completed:Once(function()
                 if Connection then
                     Connection:Disconnect()
                 end
@@ -4134,7 +4151,7 @@ function Library:AddContextMenu(
                         Menu.AutomaticSize = Enum.AutomaticSize.Y
                     end
                 end
-            end))
+            end)
 
             Tween:Play()
         else
@@ -4198,7 +4215,7 @@ function Library:AddContextMenu(
             local Tween = TweenService:Create(Menu, TweenInfo, { Size = CollapsedSize })
             Table.OpenCloseTween = Tween
 
-            local Connection; Connection = Library:GiveSignal(Tween.Completed:Once(function(PlaybackState)
+            local Connection; Connection = Tween.Completed:Once(function(PlaybackState)
                 if Connection then
                     Connection:Disconnect()
                 end
@@ -4212,7 +4229,7 @@ function Library:AddContextMenu(
                         Menu.AutomaticSize = Enum.AutomaticSize.Y
                     end
                 end
-            end))
+            end)
 
             Tween:Play()
         else
@@ -4277,18 +4294,11 @@ Library:GiveSignal(UserInputService.InputBegan:Connect(function(Input: InputObje
         local IsTouchOnWorldPanel = false
 
         if CurrentMenu and IsWorldPanelEnabled() and Input.UserInputType == Enum.UserInputType.Touch then
-            local TopLeftInset = GuiService:GetGuiInset()
-            table.insert(Locations, GetPanelWorldPosition(ScreenPosition + TopLeftInset))
-            table.insert(Locations, GetPanelWorldPosition(ScreenPosition - TopLeftInset))
-
-            local CanvasSize = WorldPanelConfig.CanvasSize or Vector2.new(800, 500)
-            for _, Location in Locations do
-                if typeof(Location) == "Vector3" then
-                    Location = Vector2.new(Location.X, Location.Y)
-                end
-                if Location.X >= 0 and Location.X <= CanvasSize.X and Location.Y >= 0 and Location.Y <= CanvasSize.Y then
+            local CanvasLocation = GetPanelWorldPosition(ScreenPosition)
+            if CanvasLocation then
+                local CanvasSize = WorldPanelConfig.CanvasSize or Vector2.new(800, 500)
+                if CanvasLocation.X >= 0 and CanvasLocation.X <= CanvasSize.X and CanvasLocation.Y >= 0 and CanvasLocation.Y <= CanvasSize.Y then
                     IsTouchOnWorldPanel = true
-                    break
                 end
             end
         end
@@ -4358,7 +4368,7 @@ local function UpdateTooltipSize(Force: boolean?)
 
     local MaxWidth = math.max(
         40,
-        (workspace.CurrentCamera.ViewportSize.X - TooltipLabel.AbsolutePosition.X - 8) / Library.DPIScale
+        ((if IsWorldPanelEnabled() then (WorldPanelConfig.CanvasSize or Vector2.new(800, 500)).X else workspace.CurrentCamera.ViewportSize.X) - TooltipLabel.AbsolutePosition.X - 8) / Library.DPIScale
     )
 
     if
@@ -5225,6 +5235,7 @@ do
 
             if KeyPicker.SyncToggleState and ParentObj.Value ~= State then
                 ParentObj:SetValue(State)
+                State = KeyPicker:GetState()
             end
 
             if Info.NoUI then
@@ -7287,6 +7298,15 @@ do
             function SubButton:Destroy()
                 SubButton.Destroyed = true
 
+                if SubButton.Addons then
+                    for Index = #SubButton.Addons, 1, -1 do
+                        local Addon = table.remove(SubButton.Addons, Index)
+                        if Addon and Addon.Destroy then
+                            Addon:Destroy()
+                        end
+                    end
+                end
+
                 if SubButton.Connections then
                     for _, Connection in SubButton.Connections do
                         Connection:Disconnect()
@@ -7387,6 +7407,15 @@ do
 
         function Button:Destroy()
             Button.Destroyed = true
+
+            if Button.Addons then
+                for Index = #Button.Addons, 1, -1 do
+                    local Addon = table.remove(Button.Addons, Index)
+                    if Addon and Addon.Destroy then
+                        Addon:Destroy()
+                    end
+                end
+            end
 
             if Button.Connections then
                 for _, Connection in Button.Connections do
@@ -8112,6 +8141,8 @@ do
             Box.ClearTextOnFocus = not Input.Disabled and Input.ClearTextOnFocus
             Box.TextEditable = not Input.Disabled
             Input:UpdateColors()
+
+            Library:UpdateAddons(Input)
         end
 
         function Input:SetVisible(Visible: boolean)
@@ -8189,6 +8220,15 @@ do
 
         function Input:Destroy()
             Input.Destroyed = true
+
+            if Input.Addons then
+                for Index = #Input.Addons, 1, -1 do
+                    local Addon = table.remove(Input.Addons, Index)
+                    if Addon and Addon.Destroy then
+                        Addon:Destroy()
+                    end
+                end
+            end
 
             if Input.Connections then
                 for _, Connection in Input.Connections do
@@ -8505,14 +8545,6 @@ do
                     end
 
                     LastValidText = Text
-
-                    if AsNum then
-                        if AsNum > Slider.Max then
-                            InputTextBox.Text = tostring(Slider.Max)
-                        elseif AsNum < Slider.Min then
-                            InputTextBox.Text = tostring(Slider.Min)
-                        end
-                    end
                 end
             end))
 
@@ -8967,8 +8999,9 @@ do
                 end
             end
 
-            if #Str > 25 then
-                Str = Str:sub(1, 22) .. "..."
+            local PlainStr = Str:gsub("<[^>]*>", "")
+            if utf8.len(PlainStr) and utf8.len(PlainStr) > 25 then
+                Str = PlainStr:sub(1, utf8.offset(PlainStr, 23) - 1) .. "..."
             end
 
             DisplayButton.Text = (Str == "" and "---" or Str)
@@ -9019,7 +9052,7 @@ do
             local DisabledValues = Dropdown.DisabledValues
             local IsDictionary = not IsSequentialArray(Values)
 
-            local SearchQuery = SearchBox and NormalizeSearch(SearchBox.Text:lower()) or ""
+            local SearchQuery = SearchBox and NormalizeSearch(LowerText(SearchBox.Text)) or ""
             local IsSearching = SearchQuery ~= ""
 
             local EnabledList, DisabledList = {}, {}
@@ -9032,7 +9065,7 @@ do
 
                 local MatchScore = 0
                 if IsSearching then
-                    local Matched, Score = FuzzyScore(FormattedValue:lower(), SearchQuery)
+                    local Matched, Score = FuzzyScore(LowerText((FormattedValue:gsub("<[^>]*>", ""))), SearchQuery)
                     if not Matched then
                         continue
                     end
@@ -9643,6 +9676,7 @@ do
             DisplayButton.Active = not Dropdown.Disabled
             Dropdown:UpdateColors()
 
+            Library:UpdateAddons(Dropdown)
             Library:UpdateDependencyBoxes()
         end
 
@@ -9758,6 +9792,15 @@ do
 
         function Dropdown:Destroy()
             Dropdown.Destroyed = true
+
+            if Dropdown.Addons then
+                for Index = #Dropdown.Addons, 1, -1 do
+                    local Addon = table.remove(Dropdown.Addons, Index)
+                    if Addon and Addon.Destroy then
+                        Addon:Destroy()
+                    end
+                end
+            end
 
             StopDragSelect()
 
@@ -13379,7 +13422,7 @@ function Library:CreateWindow(WindowInfo)
                     local Tween = TweenService:Create(GroupboxHolder, TweenInfo, { Size = TargetSize })
                     ResizeTween = Tween
 
-                    local Connection; Connection = Library:GiveSignal(Tween.Completed:Once(function()
+                    local Connection; Connection = Tween.Completed:Once(function()
                         if Connection then
                             Connection:Disconnect()
                         end
@@ -13390,7 +13433,7 @@ function Library:CreateWindow(WindowInfo)
                         end
 
                         RefreshBoxHolderLayout()
-                    end))
+                    end)
 
                     Tween:Play()
                 else
@@ -13431,7 +13474,7 @@ function Library:CreateWindow(WindowInfo)
                     local Tween = TweenService:Create(GroupboxCollapseArrow, TweenInfo, { Rotation = TargetRotation })
                     CollapseArrowTween = Tween
 
-                    local Connection; Connection = Library:GiveSignal(Tween.Completed:Connect(function()
+                    local Connection; Connection = Tween.Completed:Connect(function()
                         if Connection then
                             Connection:Disconnect()
                         end
@@ -13440,7 +13483,7 @@ function Library:CreateWindow(WindowInfo)
                             StopTween(CollapseArrowTween, true)
                             CollapseArrowTween = nil
                         end
-                    end))
+                    end)
 
                     Tween:Play()
                 else
@@ -14674,8 +14717,12 @@ function Library:CreateWindow(WindowInfo)
             local Root = Character and Character:FindFirstChild("HumanoidRootPart")
             if Root and Root:IsA("BasePart") and WorldPanelConfig.MovingToCamera ~= true then
                 local PanelDistance = math.max(0.1, tonumber(WorldPanelConfig.Distance) or 8)
+                local FlatLook = Vector3.new(Root.CFrame.LookVector.X, 0, Root.CFrame.LookVector.Z)
+                if FlatLook.Magnitude < 0.001 then
+                    FlatLook = Vector3.new(0, 0, -1)
+                end
                 Part.CFrame = CFrame.lookAt(
-                    Root.Position + Root.CFrame.LookVector * PanelDistance,
+                    Root.Position + FlatLook.Unit * PanelDistance,
                     Root.Position
                 )
             end
@@ -15880,6 +15927,7 @@ Library:GiveSignal(Teams.ChildRemoved:Connect(OnTeamChange))
 
 function Library:Unload()
     Library.Unloaded = true
+    RestoreMouseIcon()
     DestroyWorldRoundedPanelGeometry()
     if WorldPanelConfig and typeof(WorldPanelConfig.Adornee) == "Instance" and WorldPanelConfig.Adornee.Parent then
         WorldPanelConfig.Adornee.Transparency = tonumber(WorldPanelConfig.PanelTransparency) or 0
@@ -15904,8 +15952,13 @@ function Library:Unload()
         end
     end
 
-    for Index = #Library.Tabs, 1, -1 do
-        local Tab = table.remove(Library.Tabs, Index)
+    local TabNames = {}
+    for Name in Library.Tabs do
+        table.insert(TabNames, Name)
+    end
+
+    for _, Name in TabNames do
+        local Tab = Library.Tabs[Name]
 
         if Tab and Tab.Destroy then
             Library:SafeCallback(Tab.Destroy, Tab)

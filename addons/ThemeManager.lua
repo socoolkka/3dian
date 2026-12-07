@@ -146,11 +146,23 @@ local function IsStringEmpty(String: string): boolean
 end
 
 local function IsValidFolderPath(Name: string): boolean
-    return typeof(Name) == "string" and (
-        Trim(Name) ~= "" and 
-        not Name:match("^%s*$") and 
-        not Name:find('[<>:"|%?%*%z]')
-    )
+    if typeof(Name) ~= "string"
+        or Trim(Name) == ""
+        or Name:match("^%s*$")
+        or Name:find('[<>:"|%?%*%z]')
+        or Name:find("\\", 1, true)
+        or Name:sub(1, 1) == "/"
+    then
+        return false
+    end
+
+    for _, Segment in Name:split("/") do
+        if Segment == ".." then
+            return false
+        end
+    end
+
+    return true
 end
 
 --// Contrast helpers \\--
@@ -219,7 +231,19 @@ end
 local GetCurrentThemesPath = GetFolderPath
 
 --// Files helper \\--
+local function IsValidThemeName(Name: string): boolean
+    return typeof(Name) == "string"
+        and Trim(Name) ~= ""
+        and Name ~= ".."
+        and Name ~= "."
+        and not Name:find("[/\\]")
+end
+
 local function GetThemePath(ThemeName: string): false | string
+    if not IsValidThemeName(ThemeName) then
+        return false
+    end
+
     local CurrentThemesPath = GetCurrentThemesPath()
     return if CurrentThemesPath == false then false else string.format("%s/%s.json", CurrentThemesPath, ThemeName)
 end
@@ -330,13 +354,17 @@ end
 
 local function BuildCurrentThemeData(): {[string]: any}
     local Library = ThemeManager.Library
+    local Options = Library and Library.Options
     local ThemeData = {
-        FontFace = Library.Options.FontFace.Value,
-        BackgroundImage = Library.Options.BackgroundImage.Value
+        FontFace = Options and Options.FontFace and Options.FontFace.Value or "Code",
+        BackgroundImage = Options and Options.BackgroundImage and Options.BackgroundImage.Value or ""
     }
 
     for _, SchemeIndex in SchemeIndexes do
-        ThemeData[SchemeIndex] = Library.Options[SchemeIndex].Value:ToHex()
+        local Option = Options and Options[SchemeIndex]
+        if Option and typeof(Option.Value) == "Color3" then
+            ThemeData[SchemeIndex] = Option.Value:ToHex()
+        end
     end
 
     return ThemeData
@@ -431,15 +459,19 @@ function ThemeManager:SetDefaultTheme(Theme: any)
     local LibraryScheme = {}
     local FinalTheme = {}
 
+    if typeof(Theme) ~= "table" then
+        Theme = {}
+    end
+
     for _, SchemeIndex in SchemeIndexes do
         local IndexData = Theme[SchemeIndex]
         local IndexType = typeof(IndexData)
-        
+
         if IndexType == "Color3" then
             LibraryScheme[SchemeIndex] = IndexData
             FinalTheme[SchemeIndex] = string.format("#%s", IndexData:ToHex())
 
-        elseif IndexType == "string" then
+        elseif IndexType == "string" and pcall(Color3.fromHex, IndexData) then
             LibraryScheme[SchemeIndex] = Color3.fromHex(IndexData)
             FinalTheme[SchemeIndex] = if IndexData:sub(1, 1) == "#" then IndexData else string.format("#%s", IndexData)
         
@@ -458,7 +490,7 @@ function ThemeManager:SetDefaultTheme(Theme: any)
         LibraryScheme.Font = Font.fromEnum(FontFace)
         FinalTheme.FontFace = FontFace.Name
 
-    elseif FontFaceType == "string" then
+    elseif FontFaceType == "string" and Enum.Font[FontFace] then
         LibraryScheme.Font = Font.fromEnum(Enum.Font[FontFace] :: Enum.Font)
         FinalTheme.FontFace = FontFace
     
@@ -771,6 +803,9 @@ end
 
 function ThemeManager:CreateThemeManager(Themesbox: any)
     assert(ThemeManager.Library, "Library is not set, call ThemeManager:SetLibrary(Library) first.")
+    if ThemeManager.AppliedToTab then
+        return Themesbox
+    end
 
     local BuiltInThemesNames = {}
     for Name, _ThemeData in ThemeManager.BuiltInThemes do

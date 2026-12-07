@@ -23,6 +23,16 @@ local PixelsPerStud = 100
 local PanelDistance = 8
 local GlobalEnvironment = (getgenv and getgenv()) or shared
 
+if typeof(GlobalEnvironment.Cleanup3Dian) == "function" then
+    pcall(GlobalEnvironment.Cleanup3Dian)
+    GlobalEnvironment.Cleanup3Dian = nil
+end
+
+local ExistingPanel = workspace:FindFirstChild("3DianPanel")
+if ExistingPanel then
+    ExistingPanel:Destroy()
+end
+
 local Part = Instance.new("Part")
 Part.Name = "3DianPanel"
 Part.Anchored = true
@@ -35,7 +45,11 @@ Part.Color = Color3.fromRGB(15, 15, 15)
 Part.Transparency = 0
 Part.LocalTransparencyModifier = 0
 Part.Size = Vector3.new(CanvasWidth / PixelsPerStud, CanvasHeight / PixelsPerStud, 0.2)
-Part.CFrame = CFrame.lookAt(Root.Position + Root.CFrame.LookVector * PanelDistance, Root.Position)
+local FlatLook = Vector3.new(Root.CFrame.LookVector.X, 0, Root.CFrame.LookVector.Z)
+if FlatLook.Magnitude < 0.001 then
+    FlatLook = Vector3.new(0, 0, -1)
+end
+Part.CFrame = CFrame.lookAt(Root.Position + FlatLook.Unit * PanelDistance, Root.Position)
 Part.Parent = workspace
 
 GlobalEnvironment.Obsidian3DConfig = {
@@ -55,14 +69,13 @@ GlobalEnvironment.Obsidian3DConfig = {
     AlwaysOnTop = true,
     MaxDistance = 100,
 }
-if GlobalEnvironment.Obsidian3DConfig.Use3D == false then
-    Part.LocalTransparencyModifier = 1
-end
+local Config3D = GlobalEnvironment.Obsidian3DConfig
 
 local Repository = "https://github.com/socoolkka/3dian/raw/refs/heads/main/"
 
 local function loadModule(Path)
-    local Source = game:HttpGet(Repository .. Path)
+    local Success, Source = pcall(game.HttpGet, game, Repository .. Path)
+    assert(Success and typeof(Source) == "string", "3Dian: failed to download " .. Path)
     local Chunk, CompileError = loadstring(Source)
     assert(Chunk, CompileError or "Unable to compile module")
     return Chunk()
@@ -835,7 +848,7 @@ MenuGroup:AddToggle("ShowCustomCursor", {
 MenuGroup:AddToggle("Use3D", {
 	Text = "3D Mode",
 	Tooltip = "Turn off to show a movable 2D window.",
-	Default = GlobalEnvironment.Obsidian3DConfig.Use3D ~= false,
+	Default = Config3D.Use3D ~= false,
 	Callback = function(Value)
 		local Success = Window:Set3DMode(Value)
 		if not Success then
@@ -850,42 +863,42 @@ MenuGroup:AddToggle("Use3D", {
 MenuGroup:AddToggle("MovingToCamera", {
 	Text = "Moving To Camera",
 	Tooltip = "Attach the 3D panel to the camera.",
-	Default = GlobalEnvironment.Obsidian3DConfig.MovingToCamera,
+	Default = Config3D.MovingToCamera,
 	Callback = function(Value)
-		GlobalEnvironment.Obsidian3DConfig.MovingToCamera = Value
+		Config3D.MovingToCamera = Value
 	end,
 })
 MenuGroup:AddSlider("CameraFollowSpeed", {
 	Text = "Camera Follow Speed",
 	Tooltip = "Higher values make the panel catch up faster.",
-	Default = GlobalEnvironment.Obsidian3DConfig.CameraFollowSpeed,
+	Default = Config3D.CameraFollowSpeed,
 	Min = 1,
 	Max = 60,
 	Rounding = 0,
 	Callback = function(Value)
-		GlobalEnvironment.Obsidian3DConfig.CameraFollowSpeed = Value
+		Config3D.CameraFollowSpeed = Value
 	end,
 })
 MenuGroup:AddSlider("CameraFollowSmoothness", {
 	Text = "Camera Follow Smoothness",
 	Tooltip = "Higher values make camera movement smoother but add more follow lag.",
-	Default = GlobalEnvironment.Obsidian3DConfig.CameraFollowSmoothness,
+	Default = Config3D.CameraFollowSmoothness,
 	Min = 0,
 	Max = 95,
 	Rounding = 0,
 	Callback = function(Value)
-		GlobalEnvironment.Obsidian3DConfig.CameraFollowSmoothness = Value
+		Config3D.CameraFollowSmoothness = Value
 	end,
 })
 MenuGroup:AddSlider("CameraFollowDistance", {
 	Text = "Camera Distance",
 	Tooltip = "Sets the panel distance from the camera while following.",
-	Default = GlobalEnvironment.Obsidian3DConfig.Distance,
+	Default = Config3D.Distance,
 	Min = 2,
 	Max = 30,
 	Rounding = 1,
 	Callback = function(Value)
-		GlobalEnvironment.Obsidian3DConfig.Distance = Value
+		Config3D.Distance = Value
 	end,
 })
 MenuGroup:AddToggle("AlwaysOnTop", {
@@ -978,7 +991,12 @@ local function CleanupExample()
     if GlobalEnvironment.Obsidian3DConfig then
         GlobalEnvironment.Obsidian3DConfig = nil
     end
+    if GlobalEnvironment.Cleanup3Dian == CleanupExample then
+        GlobalEnvironment.Cleanup3Dian = nil
+    end
 end
+
+GlobalEnvironment.Cleanup3Dian = CleanupExample
 
 if script then
     script.Destroying:Connect(CleanupExample)

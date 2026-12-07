@@ -60,6 +60,15 @@ local SpecialValueParser = {
         Decode = function(Data: any)
             local DataType = typeof(Data)
             if DataType == "table" then
+                if typeof(Data.X) ~= "table" or typeof(Data.Y) ~= "table" then
+                    return nil
+                end
+
+                if typeof(Data.X.Scale) ~= "number" or typeof(Data.X.Offset) ~= "number"
+                    or typeof(Data.Y.Scale) ~= "number" or typeof(Data.Y.Offset) ~= "number" then
+                    return nil
+                end
+
                 return UDim2.new(Data.X.Scale, Data.X.Offset, Data.Y.Scale, Data.Y.Offset)
             elseif DataType == "UDim2" then
                 return Data
@@ -107,11 +116,12 @@ local ElementParser = {}; do
         end,
         function(Element: any?, Data: any)
             if not Element then return end
+            if typeof(Data.value) ~= "boolean" then return end
             if Element.Value == Data.value then
                 Element:RunChanged()
                 return
             end
-            
+
             Element:SetValue(Data.value)
         end
     )
@@ -155,8 +165,12 @@ local ElementParser = {}; do
         end,
         function(Element: any?, Data: any)
             if not Element then return end
-            
-            Element:SetValueRGB(Color3.fromHex(Data.value), Data.transparency)
+            if typeof(Data.value) ~= "string" then return end
+
+            local Success, Color = pcall(Color3.fromHex, Data.value)
+            if not Success or not Color then return end
+
+            Element:SetValueRGB(Color, Data.transparency)
         end
     )
 
@@ -167,7 +181,8 @@ local ElementParser = {}; do
         end,
         function(Element: any?, Data: any)
             if not Element then return end
-            
+            if typeof(Data.key) ~= "string" then return end
+
             Element:SetValue({ Data.key, Data.mode, Data.modifiers })
             if Data.mode == "Toggle" and Data.toggled ~= nil then
                 Element.Toggled = Data.toggled
@@ -277,11 +292,23 @@ local function IsStringEmpty(String: string): boolean
 end
 
 local function IsValidFolderPath(Name: string): boolean
-    return typeof(Name) == "string" and (
-        Trim(Name) ~= "" and 
-        not Name:match("^%s*$") and 
-        not Name:find('[<>:"|%?%*%z]')
-    )
+    if typeof(Name) ~= "string"
+        or Trim(Name) == ""
+        or Name:match("^%s*$")
+        or Name:find('[<>:"|%?%*%z]')
+        or Name:find("\\", 1, true)
+        or Name:sub(1, 1) == "/"
+    then
+        return false
+    end
+
+    for _, Segment in Name:split("/") do
+        if Segment == ".." then
+            return false
+        end
+    end
+
+    return true
 end
 
 --// Folder helper \\--
@@ -319,7 +346,19 @@ local function GetCurrentSettingsPath(): false | string
 end
 
 --// Files helper \\--
+local function IsValidConfigName(Name: string): boolean
+    return typeof(Name) == "string"
+        and Trim(Name) ~= ""
+        and Name ~= ".."
+        and Name ~= "."
+        and not Name:find("[/\\]")
+end
+
 local function GetConfigPath(ConfigName: string): false | string
+    if not IsValidConfigName(ConfigName) then
+        return false
+    end
+
     local CurrentSettingsPath = GetCurrentSettingsPath()
     return if CurrentSettingsPath == false then false else string.format("%s/%s.json", CurrentSettingsPath, ConfigName)
 end
@@ -579,6 +618,16 @@ function SaveManager:LoadJSON(Content: string)
     end
 
     local Library = SaveManager.Library
+    if not Library then
+        return false, "SaveManager library is not set"
+    end
+
+    for Index = #Decoded.objects, 1, -1 do
+        if typeof(Decoded.objects[Index]) ~= "table" then
+            table.remove(Decoded.objects, Index)
+        end
+    end
+
     local LoadingOrder = SaveManager.LoadingOrder
     local IgnoreIndexes = SaveManager.Ignore
 
@@ -819,6 +868,10 @@ end
 
 function SaveManager:BuildConfigSection(Tab: any, IconName: string)
     assert(SaveManager.Library, "Library is not set, call SaveManager:SetLibrary(Library) first.")
+    if SaveManager.SectionBuilt then
+        return nil
+    end
+    SaveManager.SectionBuilt = true
     local ConfigurationBox = Tab:AddGroupbox({
         Side = "Right",
         Name = "Configuration",
