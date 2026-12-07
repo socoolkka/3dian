@@ -71,7 +71,7 @@ GlobalEnvironment.Obsidian3DConfig = {
 }
 local Config3D = GlobalEnvironment.Obsidian3DConfig
 
-local Repository = "https://github.com/socoolkka/3dian/raw/e88a41ede71ccdd19aa56051fc032f5bd304633e/" -- pinned commit: audited/fixed Library + addons
+local Repository = "https://github.com/socoolkka/3dian/raw/b8d63dbc99b57f7ff4ad9578e76d664cb0d67988/" -- pinned commit: audited/fixed Library + addons
 
 local function loadModule(Path)
     local Success, Source = pcall(game.HttpGet, game, Repository .. Path)
