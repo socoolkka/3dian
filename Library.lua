@@ -1812,9 +1812,7 @@ local function GetPanelWorldPosition(ScreenPosition: Vector2): Vector2?
     elseif Face == Enum.NormalId.Left then Normal = -Adornee.CFrame.RightVector
     elseif Face == Enum.NormalId.Top then Normal = Adornee.CFrame.UpVector
     elseif Face == Enum.NormalId.Bottom then Normal = -Adornee.CFrame.UpVector end
-    local TopLeftInset = GuiService:GetGuiInset()
-    local ViewportPosition = ScreenPosition - TopLeftInset
-    local Ray = Camera:ViewportPointToRay(ViewportPosition.X, ViewportPosition.Y)
+    local Ray = Camera:ViewportPointToRay(ScreenPosition.X, ScreenPosition.Y)
     local Denominator = Ray.Direction:Dot(Normal)
     if math.abs(Denominator) < 1e-5 then return nil end
     local FaceDepth
