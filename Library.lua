@@ -4046,6 +4046,7 @@ function Library:AddContextMenu(
 
         List = nil,
         Signal = nil,
+        LastInsideInput = nil,
 
         Size = Size,
         AutoSizeY = List == 1,
@@ -4069,6 +4070,14 @@ function Library:AddContextMenu(
             Parent = Menu,
         })
     end
+
+    local function MarkMenuInsideInput(Input: InputObject)
+        if IsClickInput(Input, true) then
+            Table.LastInsideInput = Input
+        end
+    end
+    table.insert(Table.Connections, Menu.InputBegan:Connect(MarkMenuInsideInput))
+    table.insert(Table.Connections, Holder.InputBegan:Connect(MarkMenuInsideInput))
 
     function Table:Open()
         if CurrentMenu == Table then
@@ -4190,6 +4199,7 @@ function Library:AddContextMenu(
         end
 
         Table.Active = false
+        Table.LastInsideInput = nil
         CurrentMenu = nil
 
         if typeof(ActiveCallback) == "function" then
@@ -4303,14 +4313,35 @@ Library:GiveSignal(UserInputService.InputBegan:Connect(function(Input: InputObje
 
         local IsInsideCurrentMenu = false
         if CurrentMenu then
-            for _, Location in Locations do
-                if typeof(Location) == "Vector3" then
-                    Location = Vector2.new(Location.X, Location.Y)
+            if CurrentMenu.LastInsideInput == Input then
+                IsInsideCurrentMenu = true
+            else
+                for _, Location in Locations do
+                    if typeof(Location) == "Vector3" then
+                        Location = Vector2.new(Location.X, Location.Y)
+                    end
+                    if Library:MouseIsOverFrame(CurrentMenu.Menu, Location)
+                        or Library:MouseIsOverFrame(CurrentMenu.Holder, Location) then
+                        IsInsideCurrentMenu = true
+                        break
+                    end
                 end
-                if Library:MouseIsOverFrame(CurrentMenu.Menu, Location)
-                    or Library:MouseIsOverFrame(CurrentMenu.Holder, Location) then
-                    IsInsideCurrentMenu = true
-                    break
+            end
+
+            if not IsInsideCurrentMenu then
+                local Success, ObjectsAtPoint = pcall(function()
+                    return GuiService:GetGuiObjectsAtPosition(Input.Position.X, Input.Position.Y)
+                end)
+                if Success and typeof(ObjectsAtPoint) == "table" then
+                    for _, Object in ObjectsAtPoint do
+                        if Object == CurrentMenu.Menu
+                            or Object == CurrentMenu.Holder
+                            or Object:IsDescendantOf(CurrentMenu.Menu)
+                            or (CurrentMenu.Holder and Object:IsDescendantOf(CurrentMenu.Holder)) then
+                            IsInsideCurrentMenu = true
+                            break
+                        end
+                    end
                 end
             end
         end
